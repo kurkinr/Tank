@@ -284,7 +284,7 @@ class TankGameView(context: Context) : View(context) {
             }
             if (tileCode == 3) {
                 iterator.remove()
-                gameOver = true
+                if (!bullet.fromPlayer) gameOver = true
                 continue
             }
             if (bullet.fromPlayer) {
@@ -362,7 +362,7 @@ class TankGameView(context: Context) : View(context) {
         if (gameOver) {
             paint.color = Color.argb(210, 0, 0, 0)
             canvas.drawRect(0f, 0f, designWidth, designHeight, paint)
-            drawTitle(canvas, "BASE DESTROYED", "FINAL SCORE: $score")
+            drawTitle(canvas, "MISSION FAILED", "FINAL SCORE: $score")
             addButton(canvas, "TRY AGAIN", 350f, 260f, 260f, 56f) { startGame() }
             addButton(canvas, "MAIN MENU", 350f, 330f, 260f, 50f) { screen = Screen.MENU }
         }
