@@ -21,12 +21,27 @@ class TankGameView(context: Context) : View(context) {
     private enum class Direction { UP, RIGHT, DOWN, LEFT }
     private enum class GameMode { SOLO, COOP }
 
+    private enum class EnemyType(
+        val health: Int,
+        val moveIntervalMs: Long,
+        val fireChance: Int,
+        val scoreValue: Int,
+        val color: Int
+    ) {
+        BASIC(1, 720L, 42, 100, Color.rgb(190, 115, 65)),
+        ARMORED(3, 980L, 52, 250, Color.rgb(105, 155, 190)),
+        FAST(1, 390L, 62, 150, Color.rgb(225, 185, 65))
+    }
+
     private data class Tank(
         var x: Int,
         var y: Int,
         var direction: Direction,
         var alive: Boolean = true,
-        val player: Boolean = false
+        val player: Boolean = false,
+        val type: EnemyType = EnemyType.BASIC,
+        var health: Int = type.health,
+        var lastMoveAt: Long = 0L
     )
 
     private data class Bullet(
@@ -246,7 +261,12 @@ class TankGameView(context: Context) : View(context) {
         val spawnPoints = listOf(2 to 1, 6 to 1, 10 to 1, 3 to 2, 9 to 2)
         repeat(count) { index ->
             val point = spawnPoints[index]
-            enemies += Tank(point.first, point.second, Direction.DOWN)
+            val type = when {
+                wave >= 3 && index % 3 == 2 -> EnemyType.FAST
+                wave >= 2 && index % 3 == 1 -> EnemyType.ARMORED
+                else -> EnemyType.BASIC
+            }
+            enemies += Tank(point.first, point.second, Direction.DOWN, type = type)
         }
     }
 
@@ -259,8 +279,8 @@ class TankGameView(context: Context) : View(context) {
             moveBullets()
             lastBulletMove = now
         }
-        if (now - lastEnemyMove >= 720L) {
-            moveEnemies()
+        if (now - lastEnemyMove >= 100L) {
+            moveEnemies(now)
             lastEnemyMove = now
         }
         if (!player.alive && player1Lives > 0) {
@@ -318,9 +338,11 @@ class TankGameView(context: Context) : View(context) {
         super.onDetachedFromWindow()
     }
 
-    private fun moveEnemies() {
+    private fun moveEnemies(now: Long) {
         val directions = Direction.values()
         enemies.filter { it.alive }.forEach { enemy ->
+            if (now - enemy.lastMoveAt < enemy.type.moveIntervalMs) return@forEach
+            enemy.lastMoveAt = now
             val targets = listOfNotNull(player.takeIf { it.alive }, player2?.takeIf { it.alive })
             val target = targets.minByOrNull { kotlin.math.abs(it.x - enemy.x) + kotlin.math.abs(it.y - enemy.y) } ?: player
             val targetDirection = when {
@@ -337,7 +359,7 @@ class TankGameView(context: Context) : View(context) {
             } else {
                 enemy.direction = directions.random()
             }
-            if (Random.nextInt(100) < 48) fire(enemy, false)
+            if (Random.nextInt(100) < enemy.type.fireChance) fire(enemy, false)
         }
     }
 
@@ -379,10 +401,16 @@ class TankGameView(context: Context) : View(context) {
             if (bullet.fromPlayer) {
                 val hit = enemies.firstOrNull { it.alive && it.x == bullet.x && it.y == bullet.y }
                 if (hit != null) {
-                    addExplosion(hit.x, hit.y, large = true)
-                    hit.alive = false
-                    playTone(ToneGenerator.TONE_PROP_ACK, 110)
-                    score += 100
+                    hit.health--
+                    if (hit.health <= 0) {
+                        addExplosion(hit.x, hit.y, large = true)
+                        hit.alive = false
+                        playTone(ToneGenerator.TONE_PROP_ACK, 110)
+                        score += hit.type.scoreValue
+                    } else {
+                        addExplosion(hit.x, hit.y, large = false)
+                        playTone(ToneGenerator.TONE_PROP_NACK, 65)
+                    }
                     iterator.remove()
                 }
             } else {
@@ -477,7 +505,7 @@ class TankGameView(context: Context) : View(context) {
         drawBoard(canvas)
         if (player.alive) drawTankCell(canvas, player, Color.rgb(100, 190, 75))
         player2?.takeIf { it.alive }?.let { drawTankCell(canvas, it, Color.rgb(70, 175, 210)) }
-        enemies.filter { it.alive }.forEach { drawTankCell(canvas, it, Color.rgb(190, 115, 65)) }
+        enemies.filter { it.alive }.forEach { drawTankCell(canvas, it, it.type.color) }
         bullets.forEach { bullet ->
             paint.color = if (bullet.fromPlayer) Color.YELLOW else Color.rgb(255, 120, 80)
             val cx = boardX + bullet.x * tile + tile / 2f
@@ -565,6 +593,16 @@ class TankGameView(context: Context) : View(context) {
         val cx = boardX + tank.x * tile + tile / 2f
         val cy = boardY + tank.y * tile + tile / 2f
         drawTank(canvas, cx, cy, tank.direction, color, 1f)
+        if (!tank.player && tank.type == EnemyType.ARMORED) {
+            paint.color = Color.rgb(205, 220, 225)
+            for (segment in 0 until tank.health.coerceAtLeast(0)) {
+                canvas.drawRect(cx - 8f + segment * 6f, cy - 14f, cx - 4f + segment * 6f, cy - 11f, paint)
+            }
+        }
+        if (!tank.player && tank.type == EnemyType.FAST) {
+            paint.color = Color.rgb(255, 235, 150)
+            canvas.drawCircle(cx, cy + 11f, 2f, paint)
+        }
     }
 
     private fun drawTank(canvas: Canvas, cx: Float, cy: Float, direction: Direction, color: Int, size: Float = 1f) {
