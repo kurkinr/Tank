@@ -451,7 +451,7 @@ class TankGameView(context: Context) : View(context) {
     private fun drawTankCell(canvas: Canvas, tank: Tank, color: Int) {
         val cx = boardX + tank.x * tile + tile / 2f
         val cy = boardY + tank.y * tile + tile / 2f
-        drawTank(canvas, cx, cy, tank.direction, color, 12f)
+        drawTank(canvas, cx, cy, tank.direction, color, 1f)
     }
 
     private fun drawTank(canvas: Canvas, cx: Float, cy: Float, direction: Direction, color: Int, size: Float = 1f) {
