@@ -44,6 +44,10 @@ class TankGameView(context: Context) : View(context) {
     private var mode = GameMode.SOLO
     private var selectedLevel = 1
     private var score = 0
+    private val preferences by lazy { context.getSharedPreferences("tank_battle_retro", Context.MODE_PRIVATE) }
+    private var bestScore = preferences.getInt("best_score", 0)
+    private var bestWave = preferences.getInt("best_wave", 1)
+    private var resultSaved = false
     private var player1Lives = 3
     private var player2Lives = 3
     private var player2: Tank? = null
@@ -122,6 +126,10 @@ class TankGameView(context: Context) : View(context) {
 
     private fun drawMenu(canvas: Canvas) {
         drawTitle(canvas, "TANK BATTLE", "RETRO")
+        paint.color = Color.rgb(185, 195, 155)
+        paint.textSize = 18f
+        paint.textAlign = Paint.Align.CENTER
+        canvas.drawText("BEST SCORE: $bestScore    BEST WAVE: $bestWave", designWidth / 2f, 190f, paint)
         addButton(canvas, "PLAY", 350f, 235f, 260f, 58f) { screen = Screen.MODE }
         addButton(canvas, "LEVELS", 350f, 310f, 260f, 52f) {
             mode = GameMode.SOLO
@@ -161,6 +169,7 @@ class TankGameView(context: Context) : View(context) {
 
     private fun startGame() {
         score = 0
+        resultSaved = false
         player1Lives = 3
         player2Lives = if (mode == GameMode.COOP) 3 else 0
         player2 = if (mode == GameMode.COOP) Tank(8, 11, Direction.UP, player = true) else null
@@ -247,7 +256,23 @@ class TankGameView(context: Context) : View(context) {
             wave++
             spawnWave()
         }
+        if (gameOver) saveResult()
         lastFrame = now
+    }
+
+    private fun saveResult() {
+        if (resultSaved) return
+        resultSaved = true
+        val newBestScore = maxOf(bestScore, score)
+        val newBestWave = maxOf(bestWave, wave)
+        if (newBestScore != bestScore || newBestWave != bestWave) {
+            bestScore = newBestScore
+            bestWave = newBestWave
+            preferences.edit()
+                .putInt("best_score", bestScore)
+                .putInt("best_wave", bestWave)
+                .apply()
+        }
     }
 
     private fun moveEnemies() {
@@ -408,7 +433,7 @@ class TankGameView(context: Context) : View(context) {
         if (gameOver) {
             paint.color = Color.argb(210, 0, 0, 0)
             canvas.drawRect(0f, 0f, designWidth, designHeight, paint)
-            drawTitle(canvas, "MISSION FAILED", "FINAL SCORE: $score")
+            drawTitle(canvas, "MISSION FAILED", "FINAL SCORE: $score    BEST: $bestScore    WAVE RECORD: $bestWave")
             addButton(canvas, "TRY AGAIN", 350f, 260f, 260f, 56f) { startGame() }
             addButton(canvas, "MAIN MENU", 350f, 330f, 260f, 50f) { screen = Screen.MENU }
         }
