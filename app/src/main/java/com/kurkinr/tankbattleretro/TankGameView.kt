@@ -69,7 +69,6 @@ class TankGameView(context: Context) : View(context) {
         drawTitle(canvas, "TANK BATTLE", "RETRO")
         addButton(canvas, "PLAY", 350f, 235f, 260f, 58f) { screen = Screen.MODE }
         addButton(canvas, "LEVELS", 350f, 310f, 260f, 52f) { screen = Screen.LEVELS }
-        addButton(canvas, "CONTROLS", 350f, 378f, 260f, 48f) { screen = Screen.MODE }
         drawTank(canvas, 205f, 300f, Color.rgb(92, 170, 72))
         drawTank(canvas, 755f, 300f, Color.rgb(180, 145, 70))
     }
