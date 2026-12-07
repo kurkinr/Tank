@@ -1,3 +1,4 @@
+// Debug APK builds run in GitHub Actions for the rebuild/android-foundation branch.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
