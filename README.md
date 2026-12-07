@@ -2,18 +2,24 @@
 
 Android tank game inspired by classic 8-bit tank games.
 
-## Current foundation
+## Current Android foundation
 
-- Kotlin Android application with a landscape, immersive full-screen activity.
-- Procedural Canvas-based retro visual style.
-- Main menu.
-- Single-player and local co-op mode selection.
-- Six selectable level slots.
-- A gameplay placeholder screen to be replaced by the actual game loop.
+- Kotlin Android application, landscape orientation and immersive full-screen activity.
+- Procedural Canvas-based retro visuals.
+- Main menu, single-player / local co-op mode selection and six level slots.
+- Grid-based 13×13 gameplay prototype.
+- Player tank movement by on-screen direction buttons and a separate fire button.
+- Brick blocks that can be destroyed by shells; steel blocks that stop shells.
+- Base tile, enemy tanks with basic movement and shooting, player lives, score and waves.
+- Game-over screen with retry and return-to-menu actions.
 
-## Not implemented yet
+## Known limitations
 
-Tank movement and touch controls, enemy AI, projectiles, destructible brick walls, steel obstacles, base defense, waves, scoring, sound effects, and persistent high scores/progress still need implementation. The six level buttons are selection placeholders, not six completed maps.
+- Controls are tap-to-move, not continuous joystick controls.
+- Local co-op is selectable in the menu but the second-player controls and gameplay are not implemented yet.
+- The six level choices currently reuse three procedural obstacle layouts; they are not six fully designed maps.
+- No sound, saved high scores, persistent progress, power-ups or advanced enemy behavior yet.
+- The prototype has not been built as an APK or tested on a physical Android device.
 
 ## Build configuration
 
@@ -24,8 +30,8 @@ Tank movement and touch controls, enemy AI, projectiles, destructible brick wall
 - Android Gradle Plugin: 8.13.2
 - Kotlin Gradle Plugin: 2.2.20
 
-Open the repository in Android Studio and sync Gradle. A Gradle wrapper is not included yet. No APK build or device test has been performed as part of this commit.
+Open the repository in Android Studio and sync Gradle. A Gradle wrapper is not included yet.
 
-## Package note
+## Working branch
 
-The application ID is currently `com.kurkinr.tankbattleretro`. Change it before release if a different package name is required.
+`rebuild/android-foundation`
