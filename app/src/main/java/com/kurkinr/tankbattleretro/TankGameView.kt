@@ -20,6 +20,7 @@ class TankGameView(context: Context) : View(context) {
     private enum class Screen { MENU, MODE, LEVELS, GAME }
     private enum class Direction { UP, RIGHT, DOWN, LEFT }
     private enum class GameMode { SOLO, COOP }
+    private enum class PowerUpType { SPEED, POWER_SHOT, SHIELD, EXTRA_LIFE, BOMB }
 
     private enum class EnemyType(
         val health: Int,
@@ -41,14 +42,18 @@ class TankGameView(context: Context) : View(context) {
         val player: Boolean = false,
         val type: EnemyType = EnemyType.BASIC,
         var health: Int = type.health,
-        var lastMoveAt: Long = 0L
+        var lastMoveAt: Long = 0L,
+        var speedUntil: Long = 0L,
+        var rapidFireUntil: Long = 0L,
+        var shieldUntil: Long = 0L
     )
 
     private data class Bullet(
         var x: Int,
         var y: Int,
         val direction: Direction,
-        val fromPlayer: Boolean
+        val fromPlayer: Boolean,
+        val damage: Int = 1
     )
 
     private data class HeldControl(
@@ -56,6 +61,8 @@ class TankGameView(context: Context) : View(context) {
         val direction: Direction? = null,
         val firing: Boolean = false
     )
+
+    private data class PowerUp(val x: Int, val y: Int, val type: PowerUpType)
 
     private data class Explosion(
         val x: Int,
@@ -99,6 +106,7 @@ class TankGameView(context: Context) : View(context) {
     private val map = Array(gridSize) { IntArray(gridSize) }
     private val bullets = mutableListOf<Bullet>()
     private val explosions = mutableListOf<Explosion>()
+    private val powerUps = mutableListOf<PowerUp>()
     private val enemies = mutableListOf<Tank>()
     private lateinit var player: Tank
     private var lastEnemyMove = 0L
@@ -210,6 +218,7 @@ class TankGameView(context: Context) : View(context) {
         gameOver = false
         bullets.clear()
         explosions.clear()
+        powerUps.clear()
         enemies.clear()
         buildMap(selectedLevel)
         player = Tank(6, 11, Direction.UP, player = true)
@@ -328,6 +337,78 @@ class TankGameView(context: Context) : View(context) {
         explosions += Explosion(x, y, System.currentTimeMillis(), if (large) 460L else 260L, large)
     }
 
+    private fun spawnPowerUp() {
+        if (powerUps.size >= 2) return
+        val candidates = mutableListOf<Pair<Int, Int>>()
+        for (y in 2 until gridSize - 1) for (x in 1 until gridSize - 1) {
+            if (map[y][x] == 0 &&
+                (player.x != x || player.y != y) &&
+                (player2 == null || player2?.let { it.x != x || it.y != y } == true) &&
+                enemies.none { it.alive && it.x == x && it.y == y } &&
+                powerUps.none { it.x == x && it.y == y }
+            ) candidates += x to y
+        }
+        if (candidates.isNotEmpty()) {
+            val cell = candidates.random()
+            powerUps += PowerUp(cell.first, cell.second, PowerUpType.values().random())
+        }
+    }
+
+    private fun collectPowerUp(tank: Tank) {
+        val item = powerUps.firstOrNull { it.x == tank.x && it.y == tank.y } ?: return
+        powerUps.remove(item)
+        val now = System.currentTimeMillis()
+        when (item.type) {
+            PowerUpType.SPEED -> tank.speedUntil = now + 8_000L
+            PowerUpType.POWER_SHOT -> tank.rapidFireUntil = now + 8_000L
+            PowerUpType.SHIELD -> tank.shieldUntil = now + 8_000L
+            PowerUpType.EXTRA_LIFE -> {
+                if (tank === player) player1Lives = (player1Lives + 1).coerceAtMost(9)
+                else player2Lives = (player2Lives + 1).coerceAtMost(9)
+            }
+            PowerUpType.BOMB -> {
+                enemies.filter { it.alive }.forEach { enemy ->
+                    enemy.alive = false
+                    addExplosion(enemy.x, enemy.y, large = true)
+                    score += enemy.type.scoreValue
+                }
+                playTone(ToneGenerator.TONE_PROP_ACK, 220)
+            }
+        }
+        if (item.type != PowerUpType.BOMB) playTone(ToneGenerator.TONE_PROP_ACK, 140)
+        invalidate()
+    }
+
+    private fun drawPowerUps(canvas: Canvas) {
+        powerUps.forEach { item ->
+            val cx = boardX + item.x * tile + tile / 2f
+            val cy = boardY + item.y * tile + tile / 2f
+            val color = when (item.type) {
+                PowerUpType.SPEED -> Color.rgb(80, 220, 120)
+                PowerUpType.POWER_SHOT -> Color.rgb(255, 155, 55)
+                PowerUpType.SHIELD -> Color.rgb(80, 205, 255)
+                PowerUpType.EXTRA_LIFE -> Color.rgb(245, 90, 135)
+                PowerUpType.BOMB -> Color.rgb(225, 225, 90)
+            }
+            paint.color = Color.argb(220, 15, 20, 15)
+            canvas.drawCircle(cx, cy, 12f, paint)
+            paint.color = color
+            canvas.drawCircle(cx, cy, 9f, paint)
+            paint.color = Color.BLACK
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 13f
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            val glyph = when (item.type) {
+                PowerUpType.SPEED -> "S"
+                PowerUpType.POWER_SHOT -> "P"
+                PowerUpType.SHIELD -> "D"
+                PowerUpType.EXTRA_LIFE -> "+"
+                PowerUpType.BOMB -> "B"
+            }
+            canvas.drawText(glyph, cx, cy + 5f, paint)
+        }
+    }
+
     private fun playTone(tone: Int, durationMs: Int = 90) {
         if (!soundEnabled) return
         try {
@@ -409,12 +490,13 @@ class TankGameView(context: Context) : View(context) {
             if (bullet.fromPlayer) {
                 val hit = enemies.firstOrNull { it.alive && it.x == bullet.x && it.y == bullet.y }
                 if (hit != null) {
-                    hit.health--
+                    hit.health -= bullet.damage
                     if (hit.health <= 0) {
                         addExplosion(hit.x, hit.y, large = true)
                         hit.alive = false
                         playTone(ToneGenerator.TONE_PROP_ACK, 110)
                         score += hit.type.scoreValue
+                        if (Random.nextInt(100) < 35) spawnPowerUp()
                     } else {
                         addExplosion(hit.x, hit.y, large = false)
                         playTone(ToneGenerator.TONE_PROP_NACK, 65)
@@ -428,7 +510,12 @@ class TankGameView(context: Context) : View(context) {
                 if (hitPlayer != null) {
                     addExplosion(hitPlayer.x, hitPlayer.y, large = true)
                     playTone(ToneGenerator.TONE_PROP_NACK, 150)
-                    hitPlayer.alive = false
+                    if (System.currentTimeMillis() < hitPlayer.shieldUntil) {
+                        addExplosion(hitPlayer.x, hitPlayer.y, large = false)
+                        playTone(ToneGenerator.TONE_PROP_NACK, 55)
+                    } else {
+                        hitPlayer.alive = false
+                    }
                     iterator.remove()
                 }
             }
@@ -437,11 +524,13 @@ class TankGameView(context: Context) : View(context) {
 
     private fun fire(tank: Tank, fromPlayer: Boolean) {
         val now = System.currentTimeMillis()
-        if (fromPlayer && now - (if (tank === player) lastShot else lastShot2) < 350L) return
+        val cooldown = if (fromPlayer && now < tank.rapidFireUntil) 160L else 350L
+        if (fromPlayer && now - (if (tank === player) lastShot else lastShot2) < cooldown) return
         if (fromPlayer) {
             if (tank === player) lastShot = now else lastShot2 = now
         }
-        bullets += Bullet(tank.x, tank.y, tank.direction, fromPlayer)
+        val poweredShot = fromPlayer && now < tank.rapidFireUntil
+        bullets += Bullet(tank.x, tank.y, tank.direction, fromPlayer, if (poweredShot) 2 else 1)
         playTone(if (fromPlayer) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP, 65)
     }
 
@@ -461,7 +550,8 @@ class TankGameView(context: Context) : View(context) {
                 if (tank != null) fire(tank, true)
             } else {
                 val lastMove = if (control.player == 1) lastHeldMove1 else lastHeldMove2
-                if (now - lastMove >= 165L) {
+                val moveInterval = if (tank != null && now < tank.speedUntil) 85L else 165L
+                if (now - lastMove >= moveInterval) {
                     control.direction?.let { movePlayer(tank, it) }
                     if (control.player == 1) lastHeldMove1 = now else lastHeldMove2 = now
                 }
@@ -496,6 +586,7 @@ class TankGameView(context: Context) : View(context) {
         if (canTankEnter(nx, ny, tank)) {
             tank.x = nx
             tank.y = ny
+            collectPowerUp(tank)
         }
         invalidate()
     }
@@ -511,6 +602,7 @@ class TankGameView(context: Context) : View(context) {
         val lifeLabel = if (mode == GameMode.SOLO) "LIVES $player1Lives" else "P1 $player1Lives   P2 $player2Lives"
         drawTitle(canvas, "LEVEL $selectedLevel", "SCORE $score     $lifeLabel     WAVE $wave")
         drawBoard(canvas)
+        drawPowerUps(canvas)
         if (player.alive) drawTankCell(canvas, player, Color.rgb(100, 190, 75))
         player2?.takeIf { it.alive }?.let { drawTankCell(canvas, it, Color.rgb(70, 175, 210)) }
         enemies.filter { it.alive }.forEach { drawTankCell(canvas, it, it.type.color) }
@@ -622,6 +714,13 @@ class TankGameView(context: Context) : View(context) {
             for (segment in 0 until tank.health.coerceAtLeast(0)) {
                 canvas.drawRect(cx - 8f + segment * 6f, cy - 14f, cx - 4f + segment * 6f, cy - 11f, paint)
             }
+        }
+        if (tank.player && System.currentTimeMillis() < tank.shieldUntil) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.5f
+            paint.color = Color.rgb(90, 220, 255)
+            canvas.drawCircle(cx, cy, 17f, paint)
+            paint.style = Paint.Style.FILL
         }
         if (!tank.player && tank.type == EnemyType.FAST) {
             paint.color = Color.rgb(255, 235, 150)
