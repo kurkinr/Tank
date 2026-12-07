@@ -38,7 +38,9 @@ class TankGameView(context: Context) : View(context) {
     private var mode = GameMode.SOLO
     private var selectedLevel = 1
     private var score = 0
-    private var lives = 3
+    private var player1Lives = 3
+    private var player2Lives = 3
+    private var player2: Tank? = null
     private var wave = 1
     private var gameOver = false
 
@@ -61,6 +63,7 @@ class TankGameView(context: Context) : View(context) {
     private var lastEnemyMove = 0L
     private var lastBulletMove = 0L
     private var lastShot = 0L
+    private var lastShot2 = 0L
     private var lastFrame = 0L
 
     init {
@@ -120,7 +123,7 @@ class TankGameView(context: Context) : View(context) {
     }
 
     private fun drawModeSelection(canvas: Canvas) {
-        drawTitle(canvas, "SELECT MODE", "CO-OP INPUT IS UNDER DEVELOPMENT")
+        drawTitle(canvas, "SELECT MODE", "ONE DEVICE - TWO PLAYERS SUPPORTED")
         addButton(canvas, "SINGLE PLAYER", 300f, 220f, 360f, 62f) {
             mode = GameMode.SOLO
             screen = Screen.LEVELS
@@ -149,7 +152,9 @@ class TankGameView(context: Context) : View(context) {
 
     private fun startGame() {
         score = 0
-        lives = 3
+        player1Lives = 3
+        player2Lives = if (mode == GameMode.COOP) 3 else 0
+        player2 = if (mode == GameMode.COOP) Tank(8, 11, Direction.UP, player = true) else null
         wave = 1
         gameOver = false
         bullets.clear()
@@ -160,6 +165,7 @@ class TankGameView(context: Context) : View(context) {
         lastEnemyMove = System.currentTimeMillis()
         lastBulletMove = lastEnemyMove
         lastShot = 0L
+        lastShot2 = 0L
         lastFrame = lastEnemyMove
         screen = Screen.GAME
     }
@@ -214,11 +220,16 @@ class TankGameView(context: Context) : View(context) {
             moveEnemies()
             lastEnemyMove = now
         }
-        if (!player.alive && lives > 0) {
-            lives--
-            if (lives > 0) player = Tank(6, 11, Direction.UP, player = true)
-            else gameOver = true
+        if (!player.alive && player1Lives > 0) {
+            player1Lives--
+            if (player1Lives > 0) player = Tank(6, 11, Direction.UP, player = true)
         }
+        val second = player2
+        if (second != null && !second.alive && player2Lives > 0) {
+            player2Lives--
+            if (player2Lives > 0) player2 = Tank(8, 11, Direction.UP, player = true)
+        }
+        if (!player.alive && (player2 == null || !player2!!.alive)) gameOver = true
         if (enemies.none { it.alive }) {
             wave++
             spawnWave()
@@ -229,9 +240,11 @@ class TankGameView(context: Context) : View(context) {
     private fun moveEnemies() {
         val directions = Direction.values()
         enemies.filter { it.alive }.forEach { enemy ->
+            val targets = listOfNotNull(player.takeIf { it.alive }, player2?.takeIf { it.alive })
+            val target = targets.minByOrNull { kotlin.math.abs(it.x - enemy.x) + kotlin.math.abs(it.y - enemy.y) } ?: player
             val targetDirection = when {
-                Random.nextBoolean() -> if (player.x < enemy.x) Direction.LEFT else Direction.RIGHT
-                else -> if (player.y > enemy.y) Direction.DOWN else Direction.UP
+                Random.nextBoolean() -> if (target.x < enemy.x) Direction.LEFT else Direction.RIGHT
+                else -> if (target.y > enemy.y) Direction.DOWN else Direction.UP
             }
             enemy.direction = targetDirection
             val (dx, dy) = delta(targetDirection)
@@ -281,18 +294,24 @@ class TankGameView(context: Context) : View(context) {
                     score += 100
                     iterator.remove()
                 }
-            } else if (player.alive && player.x == bullet.x && player.y == bullet.y) {
-                player.alive = false
-                iterator.remove()
+            } else {
+                val hitPlayer = listOfNotNull(player, player2).firstOrNull {
+                    it.alive && it.x == bullet.x && it.y == bullet.y
+                }
+                if (hitPlayer != null) {
+                    hitPlayer.alive = false
+                    iterator.remove()
+                }
             }
         }
     }
 
     private fun fire(tank: Tank, fromPlayer: Boolean) {
         val now = System.currentTimeMillis()
-        if (fromPlayer && now - lastShot < 350L) return
-        if (fromPlayer) lastShot = now
-        val (dx, dy) = delta(tank.direction)
+        if (fromPlayer && now - (if (tank === player) lastShot else lastShot2) < 350L) return
+        if (fromPlayer) {
+            if (tank === player) lastShot = now else lastShot2 = now
+        }
         bullets += Bullet(tank.x, tank.y, tank.direction, fromPlayer)
     }
 
@@ -300,18 +319,20 @@ class TankGameView(context: Context) : View(context) {
         if (x !in 1 until gridSize - 1 || y !in 1 until gridSize - 1) return false
         if (map[y][x] != 0) return false
         if (moving !== player && player.alive && player.x == x && player.y == y) return false
+        val second = player2
+        if (moving !== second && second != null && second.alive && second.x == x && second.y == y) return false
         return enemies.none { it !== moving && it.alive && it.x == x && it.y == y }
     }
 
-    private fun movePlayer(direction: Direction) {
-        if (gameOver || !player.alive) return
-        player.direction = direction
+    private fun movePlayer(tank: Tank?, direction: Direction) {
+        if (gameOver || tank == null || !tank.alive) return
+        tank.direction = direction
         val (dx, dy) = delta(direction)
-        val nx = player.x + dx
-        val ny = player.y + dy
-        if (canTankEnter(nx, ny, player)) {
-            player.x = nx
-            player.y = ny
+        val nx = tank.x + dx
+        val ny = tank.y + dy
+        if (canTankEnter(nx, ny, tank)) {
+            tank.x = nx
+            tank.y = ny
         }
         invalidate()
     }
@@ -324,9 +345,11 @@ class TankGameView(context: Context) : View(context) {
     }
 
     private fun drawGame(canvas: Canvas) {
-        drawTitle(canvas, "LEVEL $selectedLevel", "SCORE $score     LIVES $lives     WAVE $wave")
+        val lifeLabel = if (mode == GameMode.SOLO) "LIVES $player1Lives" else "P1 $player1Lives   P2 $player2Lives"
+        drawTitle(canvas, "LEVEL $selectedLevel", "SCORE $score     $lifeLabel     WAVE $wave")
         drawBoard(canvas)
         if (player.alive) drawTankCell(canvas, player, Color.rgb(100, 190, 75))
+        player2?.takeIf { it.alive }?.let { drawTankCell(canvas, it, Color.rgb(70, 175, 210)) }
         enemies.filter { it.alive }.forEach { drawTankCell(canvas, it, Color.rgb(190, 115, 65)) }
         bullets.forEach { bullet ->
             paint.color = if (bullet.fromPlayer) Color.YELLOW else Color.rgb(255, 120, 80)
@@ -400,16 +423,27 @@ class TankGameView(context: Context) : View(context) {
     }
 
     private fun drawControls(canvas: Canvas) {
-        addButton(canvas, "▲", 92f, 190f, 64f, 54f) { movePlayer(Direction.UP) }
-        addButton(canvas, "◀", 28f, 250f, 64f, 54f) { movePlayer(Direction.LEFT) }
-        addButton(canvas, "▼", 92f, 310f, 64f, 54f) { movePlayer(Direction.DOWN) }
-        addButton(canvas, "▶", 156f, 250f, 64f, 54f) { movePlayer(Direction.RIGHT) }
-        addButton(canvas, "FIRE", 770f, 250f, 150f, 72f) { fire(player, true) }
+        drawDpad(canvas, 35f, "P1") { direction -> movePlayer(player, direction) }
+        addButton(canvas, "FIRE P1", 45f, 405f, 145f, 48f) { fire(player, true) }
+        if (mode == GameMode.COOP) {
+            drawDpad(canvas, 755f, "P2") { direction -> movePlayer(player2, direction) }
+            addButton(canvas, "FIRE P2", 770f, 405f, 145f, 48f) {
+                player2?.let { fire(it, true) }
+            }
+        } else {
+            addButton(canvas, "FIRE", 770f, 270f, 150f, 72f) { fire(player, true) }
+        }
+    }
+
+    private fun drawDpad(canvas: Canvas, left: Float, label: String, move: (Direction) -> Unit) {
         paint.color = Color.rgb(170, 185, 150)
         paint.textSize = 14f
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("TAP TO MOVE", 124f, 390f, paint)
-        canvas.drawText("TAP TO FIRE", 845f, 345f, paint)
+        canvas.drawText(label, left + 70f, 208f, paint)
+        addButton(canvas, "▲", left + 48f, 218f, 48f, 42f) { move(Direction.UP) }
+        addButton(canvas, "◀", left, 264f, 48f, 42f) { move(Direction.LEFT) }
+        addButton(canvas, "▼", left + 48f, 310f, 48f, 42f) { move(Direction.DOWN) }
+        addButton(canvas, "▶", left + 96f, 264f, 48f, 42f) { move(Direction.RIGHT) }
     }
 
     private fun drawTitle(canvas: Canvas, line1: String, line2: String) {
@@ -451,9 +485,10 @@ class TankGameView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action != MotionEvent.ACTION_DOWN) return true
-        val x = (event.x - offsetX) / scale
-        val y = (event.y - offsetY) / scale
+        if (event.action != MotionEvent.ACTION_DOWN && event.action != MotionEvent.ACTION_POINTER_DOWN) return true
+        val pointerIndex = event.actionIndex
+        val x = (event.getX(pointerIndex) - offsetX) / scale
+        val y = (event.getY(pointerIndex) - offsetY) / scale
         buttonRects.firstOrNull { it.first.contains(x, y) }?.second?.invoke()
         invalidate()
         return true
