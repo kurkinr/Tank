@@ -8,18 +8,40 @@ import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.min
+import kotlin.random.Random
 
 /**
- * First playable UI shell: main menu, mode selection and level selection.
- * Gameplay systems will be connected in the next implementation pass.
+ * Canvas-based first gameplay prototype.
+ * Controls are tap-based; full continuous joystick and co-op input are later tasks.
  */
 class TankGameView(context: Context) : View(context) {
     private enum class Screen { MENU, MODE, LEVELS, GAME }
+    private enum class Direction { UP, RIGHT, DOWN, LEFT }
     private enum class GameMode { SOLO, COOP }
+
+    private data class Tank(
+        var x: Int,
+        var y: Int,
+        var direction: Direction,
+        var alive: Boolean = true,
+        val player: Boolean = false
+    )
+
+    private data class Bullet(
+        var x: Int,
+        var y: Int,
+        val direction: Direction,
+        val fromPlayer: Boolean
+    )
 
     private var screen = Screen.MENU
     private var mode = GameMode.SOLO
     private var selectedLevel = 1
+    private var score = 0
+    private var lives = 3
+    private var wave = 1
+    private var gameOver = false
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val buttonRects = mutableListOf<Pair<RectF, () -> Unit>>()
     private var scale = 1f
@@ -28,10 +50,26 @@ class TankGameView(context: Context) : View(context) {
 
     private val designWidth = 960f
     private val designHeight = 540f
+    private val gridSize = 13
+    private val tile = 30f
+    private val boardX = 285f
+    private val boardY = 80f
+    private val map = Array(gridSize) { IntArray(gridSize) }
+    private val bullets = mutableListOf<Bullet>()
+    private val enemies = mutableListOf<Tank>()
+    private lateinit var player: Tank
+    private var lastEnemyMove = 0L
+    private var lastBulletMove = 0L
+    private var lastShot = 0L
+    private var lastFrame = 0L
+
+    init {
+        isFocusable = true
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        scale = min(width / designWidth, height / designHeight)
+        scale = min(width / designWidth, height / designHeight).coerceAtLeast(0.1f)
         offsetX = (width - designWidth * scale) / 2f
         offsetY = (height - designHeight * scale) / 2f
 
@@ -45,7 +83,11 @@ class TankGameView(context: Context) : View(context) {
             Screen.MENU -> drawMenu(canvas)
             Screen.MODE -> drawModeSelection(canvas)
             Screen.LEVELS -> drawLevelSelection(canvas)
-            Screen.GAME -> drawGamePlaceholder(canvas)
+            Screen.GAME -> {
+                updateGame()
+                drawGame(canvas)
+                postInvalidateOnAnimation()
+            }
         }
         canvas.restore()
     }
@@ -53,6 +95,7 @@ class TankGameView(context: Context) : View(context) {
     private fun drawBackground(canvas: Canvas) {
         canvas.drawColor(Color.rgb(12, 18, 15))
         paint.color = Color.rgb(25, 39, 30)
+        paint.strokeWidth = 1f
         for (x in 0..designWidth.toInt() step 48) {
             canvas.drawLine(x.toFloat(), 0f, x.toFloat(), designHeight, paint)
         }
@@ -68,13 +111,16 @@ class TankGameView(context: Context) : View(context) {
     private fun drawMenu(canvas: Canvas) {
         drawTitle(canvas, "TANK BATTLE", "RETRO")
         addButton(canvas, "PLAY", 350f, 235f, 260f, 58f) { screen = Screen.MODE }
-        addButton(canvas, "LEVELS", 350f, 310f, 260f, 52f) { screen = Screen.LEVELS }
-        drawTank(canvas, 205f, 300f, Color.rgb(92, 170, 72))
-        drawTank(canvas, 755f, 300f, Color.rgb(180, 145, 70))
+        addButton(canvas, "LEVELS", 350f, 310f, 260f, 52f) {
+            mode = GameMode.SOLO
+            screen = Screen.LEVELS
+        }
+        drawTank(canvas, 205f, 300f, Direction.UP, Color.rgb(92, 170, 72))
+        drawTank(canvas, 755f, 300f, Direction.DOWN, Color.rgb(180, 145, 70))
     }
 
     private fun drawModeSelection(canvas: Canvas) {
-        drawTitle(canvas, "SELECT MODE", "")
+        drawTitle(canvas, "SELECT MODE", "CO-OP INPUT IS UNDER DEVELOPMENT")
         addButton(canvas, "SINGLE PLAYER", 300f, 220f, 360f, 62f) {
             mode = GameMode.SOLO
             screen = Screen.LEVELS
@@ -95,34 +141,287 @@ class TankGameView(context: Context) : View(context) {
             val y = 190f + row * 90f
             addButton(canvas, "LEVEL $level", x, y, 145f, 62f) {
                 selectedLevel = level
-                screen = Screen.GAME
+                startGame()
             }
         }
-        addButton(canvas, "BACK", 30f, 465f, 150f, 44f) { screen = Screen.MODE }
+        addButton(canvas, "BACK", 30f, 465f, 150f, 44f) { screen = if (mode == GameMode.SOLO) Screen.MENU else Screen.MODE }
     }
 
-    private fun drawGamePlaceholder(canvas: Canvas) {
-        drawTitle(canvas, "LEVEL $selectedLevel", if (mode == GameMode.SOLO) "SINGLE PLAYER" else "LOCAL CO-OP")
-        paint.color = Color.rgb(45, 58, 43)
-        canvas.drawRect(210f, 120f, 750f, 455f, paint)
-        paint.color = Color.rgb(190, 190, 160)
-        paint.textSize = 22f
+    private fun startGame() {
+        score = 0
+        lives = 3
+        wave = 1
+        gameOver = false
+        bullets.clear()
+        enemies.clear()
+        buildMap(selectedLevel)
+        player = Tank(6, 11, Direction.UP, player = true)
+        spawnWave()
+        lastEnemyMove = System.currentTimeMillis()
+        lastBulletMove = lastEnemyMove
+        lastShot = 0L
+        lastFrame = lastEnemyMove
+        screen = Screen.GAME
+    }
+
+    // Tile codes: 0 empty, 1 destructible brick, 2 indestructible steel, 3 base.
+    private fun buildMap(level: Int) {
+        for (y in 0 until gridSize) map[y].fill(0)
+        for (x in 0 until gridSize) {
+            map[0][x] = 1
+            map[gridSize - 1][x] = 1
+        }
+        for (y in 0 until gridSize) {
+            map[y][0] = 1
+            map[y][gridSize - 1] = 1
+        }
+        val patterns = listOf(
+            arrayOf( intArrayOf(2,3), intArrayOf(3,3), intArrayOf(9,3), intArrayOf(2,7), intArrayOf(10,7), intArrayOf(5,5), intArrayOf(7,5) ),
+            arrayOf( intArrayOf(2,2), intArrayOf(3,2), intArrayOf(9,2), intArrayOf(10,2), intArrayOf(5,4), intArrayOf(6,4), intArrayOf(7,4), intArrayOf(3,8), intArrayOf(9,8) ),
+            arrayOf( intArrayOf(2,3), intArrayOf(10,3), intArrayOf(2,4), intArrayOf(10,4), intArrayOf(4,6), intArrayOf(5,6), intArrayOf(7,6), intArrayOf(8,6), intArrayOf(6,8) )
+        )
+        val pattern = patterns[(level - 1) % patterns.size]
+        pattern.forEachIndexed { index, cell ->
+            val x = cell[0]
+            val y = cell[1]
+            map[y][x] = if ((index + level) % 4 == 0) 2 else 1
+        }
+        // Keep the player lane and base approach open.
+        for (y in 9..11) map[y][6] = 0
+        map[12][6] = 3
+        map[11][5] = 1
+        map[11][7] = 1
+    }
+
+    private fun spawnWave() {
+        enemies.clear()
+        val count = (2 + wave).coerceAtMost(5)
+        val spawnPoints = listOf(2 to 1, 6 to 1, 10 to 1, 3 to 2, 9 to 2)
+        repeat(count) { index ->
+            val point = spawnPoints[index]
+            enemies += Tank(point.first, point.second, Direction.DOWN)
+        }
+    }
+
+    private fun updateGame() {
+        if (gameOver || !::player.isInitialized) return
+        val now = System.currentTimeMillis()
+        if (now - lastBulletMove >= 180L) {
+            moveBullets()
+            lastBulletMove = now
+        }
+        if (now - lastEnemyMove >= 720L) {
+            moveEnemies()
+            lastEnemyMove = now
+        }
+        if (!player.alive && lives > 0) {
+            lives--
+            if (lives > 0) player = Tank(6, 11, Direction.UP, player = true)
+            else gameOver = true
+        }
+        if (enemies.none { it.alive }) {
+            wave++
+            spawnWave()
+        }
+        lastFrame = now
+    }
+
+    private fun moveEnemies() {
+        val directions = Direction.values()
+        enemies.filter { it.alive }.forEach { enemy ->
+            val targetDirection = when {
+                Random.nextBoolean() -> if (player.x < enemy.x) Direction.LEFT else Direction.RIGHT
+                else -> if (player.y > enemy.y) Direction.DOWN else Direction.UP
+            }
+            enemy.direction = targetDirection
+            val (dx, dy) = delta(targetDirection)
+            val nx = enemy.x + dx
+            val ny = enemy.y + dy
+            if (canTankEnter(nx, ny, enemy)) {
+                enemy.x = nx
+                enemy.y = ny
+            } else {
+                enemy.direction = directions.random()
+            }
+            if (Random.nextInt(100) < 48) fire(enemy, false)
+        }
+    }
+
+    private fun moveBullets() {
+        val iterator = bullets.iterator()
+        while (iterator.hasNext()) {
+            val bullet = iterator.next()
+            val (dx, dy) = delta(bullet.direction)
+            bullet.x += dx
+            bullet.y += dy
+            if (bullet.x !in 0 until gridSize || bullet.y !in 0 until gridSize) {
+                iterator.remove()
+                continue
+            }
+            val tileCode = map[bullet.y][bullet.x]
+            if (tileCode == 1) {
+                map[bullet.y][bullet.x] = 0
+                if (!bullet.fromPlayer) score += 0
+                iterator.remove()
+                continue
+            }
+            if (tileCode == 2) {
+                iterator.remove()
+                continue
+            }
+            if (tileCode == 3) {
+                iterator.remove()
+                gameOver = true
+                continue
+            }
+            if (bullet.fromPlayer) {
+                val hit = enemies.firstOrNull { it.alive && it.x == bullet.x && it.y == bullet.y }
+                if (hit != null) {
+                    hit.alive = false
+                    score += 100
+                    iterator.remove()
+                }
+            } else if (player.alive && player.x == bullet.x && player.y == bullet.y) {
+                player.alive = false
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun fire(tank: Tank, fromPlayer: Boolean) {
+        val now = System.currentTimeMillis()
+        if (fromPlayer && now - lastShot < 350L) return
+        if (fromPlayer) lastShot = now
+        val (dx, dy) = delta(tank.direction)
+        bullets += Bullet(tank.x + dx, tank.y + dy, tank.direction, fromPlayer)
+    }
+
+    private fun canTankEnter(x: Int, y: Int, moving: Tank): Boolean {
+        if (x !in 1 until gridSize - 1 || y !in 1 until gridSize - 1) return false
+        if (map[y][x] != 0) return false
+        if (moving !== player && player.alive && player.x == x && player.y == y) return false
+        return enemies.none { it !== moving && it.alive && it.x == x && it.y == y }
+    }
+
+    private fun movePlayer(direction: Direction) {
+        if (gameOver || !player.alive) return
+        player.direction = direction
+        val (dx, dy) = delta(direction)
+        val nx = player.x + dx
+        val ny = player.y + dy
+        if (canTankEnter(nx, ny, player)) {
+            player.x = nx
+            player.y = ny
+        }
+        invalidate()
+    }
+
+    private fun delta(direction: Direction): Pair<Int, Int> = when (direction) {
+        Direction.UP -> 0 to -1
+        Direction.RIGHT -> 1 to 0
+        Direction.DOWN -> 0 to 1
+        Direction.LEFT -> -1 to 0
+    }
+
+    private fun drawGame(canvas: Canvas) {
+        drawTitle(canvas, "LEVEL $selectedLevel", "SCORE $score     LIVES $lives     WAVE $wave")
+        drawBoard(canvas)
+        if (player.alive) drawTankCell(canvas, player, Color.rgb(100, 190, 75))
+        enemies.filter { it.alive }.forEach { drawTankCell(canvas, it, Color.rgb(190, 115, 65)) }
+        bullets.forEach { bullet ->
+            paint.color = if (bullet.fromPlayer) Color.YELLOW else Color.rgb(255, 120, 80)
+            val cx = boardX + bullet.x * tile + tile / 2f
+            val cy = boardY + bullet.y * tile + tile / 2f
+            canvas.drawCircle(cx, cy, 4f, paint)
+        }
+        drawControls(canvas)
+        addButton(canvas, "MENU", 20f, 20f, 100f, 42f) { screen = Screen.MENU }
+        if (gameOver) {
+            paint.color = Color.argb(210, 0, 0, 0)
+            canvas.drawRect(0f, 0f, designWidth, designHeight, paint)
+            drawTitle(canvas, "BASE DESTROYED", "FINAL SCORE: $score")
+            addButton(canvas, "TRY AGAIN", 350f, 260f, 260f, 56f) { startGame() }
+            addButton(canvas, "MAIN MENU", 350f, 330f, 260f, 50f) { screen = Screen.MENU }
+        }
+    }
+
+    private fun drawBoard(canvas: Canvas) {
+        paint.color = Color.rgb(35, 48, 36)
+        canvas.drawRect(boardX - 4f, boardY - 4f, boardX + gridSize * tile + 4f, boardY + gridSize * tile + 4f, paint)
+        for (y in 0 until gridSize) {
+            for (x in 0 until gridSize) {
+                val left = boardX + x * tile
+                val top = boardY + y * tile
+                paint.color = if ((x + y) % 2 == 0) Color.rgb(47, 65, 47) else Color.rgb(42, 58, 43)
+                canvas.drawRect(left, top, left + tile, top + tile, paint)
+                when (map[y][x]) {
+                    1 -> {
+                        paint.color = Color.rgb(150, 82, 48)
+                        canvas.drawRect(left + 2f, top + 2f, left + tile - 2f, top + tile - 2f, paint)
+                        paint.color = Color.rgb(190, 120, 75)
+                        canvas.drawLine(left + 2f, top + tile / 2f, left + tile - 2f, top + tile / 2f, paint)
+                        canvas.drawLine(left + tile / 2f, top + 2f, left + tile / 2f, top + tile / 2f, paint)
+                    }
+                    2 -> {
+                        paint.color = Color.rgb(115, 125, 130)
+                        canvas.drawRect(left + 2f, top + 2f, left + tile - 2f, top + tile - 2f, paint)
+                        paint.color = Color.rgb(165, 175, 180)
+                        canvas.drawLine(left + 4f, top + 5f, left + tile - 5f, top + 5f, paint)
+                    }
+                    3 -> {
+                        paint.color = Color.rgb(220, 190, 70)
+                        canvas.drawRect(left + 3f, top + 3f, left + tile - 3f, top + tile - 3f, paint)
+                        paint.color = Color.BLACK
+                        canvas.drawText("★", left + tile / 2f, top + 21f, paint)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawTankCell(canvas: Canvas, tank: Tank, color: Int) {
+        val cx = boardX + tank.x * tile + tile / 2f
+        val cy = boardY + tank.y * tile + tile / 2f
+        drawTank(canvas, cx, cy, tank.direction, color, 12f)
+    }
+
+    private fun drawTank(canvas: Canvas, cx: Float, cy: Float, direction: Direction, color: Int, size: Float = 1f) {
+        val halfW = 12f * size
+        val halfH = 10f * size
+        paint.color = Color.rgb(55, 62, 52)
+        canvas.drawRoundRect(cx - halfW, cy - halfH, cx + halfW, cy + halfH, 3f, 3f, paint)
+        paint.color = color
+        canvas.drawRect(cx - halfW + 4f * size, cy - halfH + 3f * size, cx + halfW - 4f * size, cy + halfH - 3f * size, paint)
+        paint.strokeWidth = 4f * size
+        paint.color = color
+        val (dx, dy) = delta(direction)
+        canvas.drawLine(cx, cy, cx + dx * 15f * size, cy + dy * 15f * size, paint)
+        canvas.drawCircle(cx, cy, 3f * size, paint)
+    }
+
+    private fun drawControls(canvas: Canvas) {
+        addButton(canvas, "▲", 92f, 190f, 64f, 54f) { movePlayer(Direction.UP) }
+        addButton(canvas, "◀", 28f, 250f, 64f, 54f) { movePlayer(Direction.LEFT) }
+        addButton(canvas, "▼", 92f, 310f, 64f, 54f) { movePlayer(Direction.DOWN) }
+        addButton(canvas, "▶", 156f, 250f, 64f, 54f) { movePlayer(Direction.RIGHT) }
+        addButton(canvas, "FIRE", 770f, 250f, 150f, 72f) { fire(player, true) }
+        paint.color = Color.rgb(170, 185, 150)
+        paint.textSize = 14f
         paint.textAlign = Paint.Align.CENTER
-        canvas.drawText("GAMEPLAY SYSTEMS — NEXT IMPLEMENTATION STEP", 480f, 285f, paint)
-        drawTank(canvas, 480f, 355f, Color.rgb(92, 170, 72))
-        addButton(canvas, "MAIN MENU", 30f, 465f, 180f, 44f) { screen = Screen.MENU }
+        canvas.drawText("TAP TO MOVE", 124f, 390f, paint)
+        canvas.drawText("TAP TO FIRE", 845f, 345f, paint)
     }
 
     private fun drawTitle(canvas: Canvas, line1: String, line2: String) {
         paint.color = Color.rgb(220, 205, 135)
         paint.textAlign = Paint.Align.CENTER
-        paint.textSize = 42f
+        paint.textSize = 34f
         paint.typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
-        canvas.drawText(line1, designWidth / 2f, 130f, paint)
+        canvas.drawText(line1, designWidth / 2f, 42f, paint)
         if (line2.isNotBlank()) {
-            paint.textSize = 18f
+            paint.textSize = 16f
             paint.color = Color.rgb(155, 180, 130)
-            canvas.drawText(line2, designWidth / 2f, 160f, paint)
+            canvas.drawText(line2, designWidth / 2f, 62f, paint)
         }
     }
 
@@ -151,18 +450,8 @@ class TankGameView(context: Context) : View(context) {
         buttonRects += rect to action
     }
 
-    private fun drawTank(canvas: Canvas, cx: Float, cy: Float, color: Int) {
-        paint.color = Color.rgb(65, 72, 58)
-        canvas.drawRoundRect(cx - 44f, cy - 28f, cx + 44f, cy + 28f, 8f, 8f, paint)
-        paint.color = color
-        canvas.drawRoundRect(cx - 29f, cy - 23f, cx + 29f, cy + 23f, 8f, 8f, paint)
-        canvas.drawCircle(cx, cy, 13f, paint)
-        paint.strokeWidth = 8f
-        canvas.drawLine(cx, cy - 8f, cx, cy - 39f, paint)
-    }
-
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action != MotionEvent.ACTION_UP) return true
+        if (event.action != MotionEvent.ACTION_DOWN) return true
         val x = (event.x - offsetX) / scale
         val y = (event.y - offsetY) / scale
         buttonRects.firstOrNull { it.first.contains(x, y) }?.second?.invoke()
