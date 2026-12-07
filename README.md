@@ -38,3 +38,10 @@ Open the repository in Android Studio and sync Gradle. A Gradle wrapper is not i
 ## Working branch
 
 `rebuild/android-foundation`
+
+
+## Automated APK build
+
+GitHub Actions builds a debug APK when source files change on `rebuild/android-foundation`.
+Open the repository's Actions tab, select **Android APK**, and download the
+`tank-battle-retro-debug-apk` artifact from a successful run. The artifact is retained for 14 days.
