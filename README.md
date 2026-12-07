@@ -8,7 +8,8 @@ Android tank game inspired by classic 8-bit tank games.
 - Procedural Canvas-based retro visuals.
 - Main menu, single-player / local co-op mode selection and six level slots.
 - Grid-based 13×13 gameplay prototype.
-- Player tank movement by on-screen direction buttons and separate fire buttons.
+- Player tank movement by holding on-screen direction buttons; holding fire repeats shots.
+- Independent simultaneous touch controls for both local co-op players.
 - Two-player local co-op: P1 controls on the left, P2 controls on the right; pointer-down events allow both players to tap independently.
 - Separate player lives, shared score and enemy waves.
 - Brick blocks destructible by shells; steel blocks stop shells.
