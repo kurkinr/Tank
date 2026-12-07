@@ -34,6 +34,12 @@ class TankGameView(context: Context) : View(context) {
         val fromPlayer: Boolean
     )
 
+    private data class HeldControl(
+        val player: Int,
+        val direction: Direction? = null,
+        val firing: Boolean = false
+    )
+
     private var screen = Screen.MENU
     private var mode = GameMode.SOLO
     private var selectedLevel = 1
@@ -46,6 +52,9 @@ class TankGameView(context: Context) : View(context) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val buttonRects = mutableListOf<Pair<RectF, () -> Unit>>()
+    private val heldControls = mutableMapOf<Int, HeldControl>()
+    private var lastHeldMove1 = 0L
+    private var lastHeldMove2 = 0L
     private var scale = 1f
     private var offsetX = 0f
     private var offsetY = 0f
@@ -166,6 +175,9 @@ class TankGameView(context: Context) : View(context) {
         lastBulletMove = lastEnemyMove
         lastShot = 0L
         lastShot2 = 0L
+        lastHeldMove1 = 0L
+        lastHeldMove2 = 0L
+        heldControls.clear()
         lastFrame = lastEnemyMove
         screen = Screen.GAME
     }
@@ -212,6 +224,7 @@ class TankGameView(context: Context) : View(context) {
     private fun updateGame() {
         if (gameOver || !::player.isInitialized) return
         val now = System.currentTimeMillis()
+        processHeldControls(now)
         if (now - lastBulletMove >= 180L) {
             moveBullets()
             lastBulletMove = now
@@ -322,6 +335,39 @@ class TankGameView(context: Context) : View(context) {
         val second = player2
         if (moving !== second && second != null && second.alive && second.x == x && second.y == y) return false
         return enemies.none { it !== moving && it.alive && it.x == x && it.y == y }
+    }
+
+    private fun processHeldControls(now: Long) {
+        heldControls.values.forEach { control ->
+            val tank = if (control.player == 1) player else player2
+            if (control.firing) {
+                if (tank != null) fire(tank, true)
+            } else {
+                val lastMove = if (control.player == 1) lastHeldMove1 else lastHeldMove2
+                if (now - lastMove >= 165L) {
+                    control.direction?.let { movePlayer(tank, it) }
+                    if (control.player == 1) lastHeldMove1 = now else lastHeldMove2 = now
+                }
+            }
+        }
+    }
+
+    private fun heldControlAt(x: Float, y: Float): HeldControl? {
+        fun inside(left: Float, top: Float, width: Float, height: Float) =
+            x >= left && x <= left + width && y >= top && y <= top + height
+
+        fun dpad(player: Int, left: Float): HeldControl? = when {
+            inside(left + 48f, 218f, 48f, 42f) -> HeldControl(player, Direction.UP)
+            inside(left, 264f, 48f, 42f) -> HeldControl(player, Direction.LEFT)
+            inside(left + 48f, 310f, 48f, 42f) -> HeldControl(player, Direction.DOWN)
+            inside(left + 96f, 264f, 48f, 42f) -> HeldControl(player, Direction.RIGHT)
+            else -> null
+        }
+
+        if (mode == GameMode.COOP && inside(770f, 405f, 145f, 48f)) return HeldControl(2, firing = true)
+        if (mode == GameMode.SOLO && inside(770f, 270f, 150f, 72f)) return HeldControl(1, firing = true)
+        if (mode == GameMode.COOP && inside(45f, 405f, 145f, 48f)) return HeldControl(1, firing = true)
+        return dpad(1, 35f) ?: if (mode == GameMode.COOP) dpad(2, 755f) else null
     }
 
     private fun movePlayer(tank: Tank?, direction: Direction) {
@@ -485,12 +531,38 @@ class TankGameView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action != MotionEvent.ACTION_DOWN && event.action != MotionEvent.ACTION_POINTER_DOWN) return true
-        val pointerIndex = event.actionIndex
-        val x = (event.getX(pointerIndex) - offsetX) / scale
-        val y = (event.getY(pointerIndex) - offsetY) / scale
-        buttonRects.firstOrNull { it.first.contains(x, y) }?.second?.invoke()
-        invalidate()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                val pointerId = event.getPointerId(index)
+                val x = (event.getX(index) - offsetX) / scale
+                val y = (event.getY(index) - offsetY) / scale
+                if (screen == Screen.GAME && !gameOver) {
+                    val control = heldControlAt(x, y)
+                    if (control != null) {
+                        heldControls[pointerId] = control
+                        val tank = if (control.player == 1) player else player2
+                        if (control.firing) {
+                            if (tank != null) fire(tank, true)
+                        } else {
+                            control.direction?.let { movePlayer(tank, it) }
+                            if (control.player == 1) lastHeldMove1 = System.currentTimeMillis()
+                            else lastHeldMove2 = System.currentTimeMillis()
+                        }
+                    } else {
+                        buttonRects.firstOrNull { it.first.contains(x, y) }?.second?.invoke()
+                    }
+                } else {
+                    buttonRects.firstOrNull { it.first.contains(x, y) }?.second?.invoke()
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                heldControls.remove(event.getPointerId(event.actionIndex))
+                if (event.actionMasked == MotionEvent.ACTION_UP) heldControls.clear()
+            }
+            MotionEvent.ACTION_CANCEL -> heldControls.clear()
+        }
         return true
     }
 }
