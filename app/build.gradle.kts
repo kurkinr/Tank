@@ -1,4 +1,5 @@
 // Debug APK builds run in GitHub Actions for the rebuild/android-foundation branch.
+// CI uses Java 17, Android SDK 36 and Gradle 8.13.
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
