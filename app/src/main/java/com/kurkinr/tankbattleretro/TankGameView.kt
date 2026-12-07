@@ -226,7 +226,7 @@ class TankGameView(context: Context) : View(context) {
         screen = Screen.GAME
     }
 
-    // Tile codes: 0 empty, 1 destructible brick, 2 indestructible steel, 3 base.
+    // Tile codes: 0 empty, 1 destructible brick, 2 steel, 3 base, 4 water, 5 forest.
     private fun buildMap(level: Int) {
         for (y in 0 until gridSize) map[y].fill(0)
         for (x in 0 until gridSize) {
@@ -237,18 +237,26 @@ class TankGameView(context: Context) : View(context) {
             map[y][0] = 1
             map[y][gridSize - 1] = 1
         }
-        val patterns = listOf(
-            arrayOf( intArrayOf(2,3), intArrayOf(3,3), intArrayOf(9,3), intArrayOf(2,7), intArrayOf(10,7), intArrayOf(5,5), intArrayOf(7,5) ),
-            arrayOf( intArrayOf(2,2), intArrayOf(3,2), intArrayOf(9,2), intArrayOf(10,2), intArrayOf(5,4), intArrayOf(6,4), intArrayOf(7,4), intArrayOf(3,8), intArrayOf(9,8) ),
-            arrayOf( intArrayOf(2,3), intArrayOf(10,3), intArrayOf(2,4), intArrayOf(10,4), intArrayOf(4,6), intArrayOf(5,6), intArrayOf(7,6), intArrayOf(8,6), intArrayOf(6,8) )
+
+        // Each level has its own layout. Terrain is encoded as x, y, tile code.
+        val layouts = listOf(
+            arrayOf(intArrayOf(2,3,1), intArrayOf(3,3,1), intArrayOf(9,3,1), intArrayOf(2,7,2), intArrayOf(10,7,2), intArrayOf(5,5,1), intArrayOf(7,5,1), intArrayOf(4,7,5), intArrayOf(8,7,5)),
+            arrayOf(intArrayOf(2,4,4), intArrayOf(3,4,4), intArrayOf(9,4,4), intArrayOf(10,4,4), intArrayOf(4,3,1), intArrayOf(8,3,1), intArrayOf(4,7,1), intArrayOf(8,7,1), intArrayOf(5,6,5), intArrayOf(7,6,5)),
+            arrayOf(intArrayOf(2,3,5), intArrayOf(3,3,5), intArrayOf(9,3,5), intArrayOf(10,3,5), intArrayOf(4,5,1), intArrayOf(5,5,1), intArrayOf(7,5,1), intArrayOf(8,5,1), intArrayOf(4,7,2), intArrayOf(8,7,2)),
+            arrayOf(intArrayOf(3,3,2), intArrayOf(4,3,2), intArrayOf(8,3,2), intArrayOf(9,3,2), intArrayOf(2,6,4), intArrayOf(3,6,4), intArrayOf(9,6,4), intArrayOf(10,6,4), intArrayOf(5,7,5), intArrayOf(7,7,5)),
+            arrayOf(intArrayOf(2,3,1), intArrayOf(3,3,1), intArrayOf(9,3,1), intArrayOf(10,3,1), intArrayOf(2,6,5), intArrayOf(3,6,5), intArrayOf(9,6,5), intArrayOf(10,6,5), intArrayOf(5,5,4), intArrayOf(6,5,4), intArrayOf(7,5,4)),
+            arrayOf(intArrayOf(2,4,2), intArrayOf(3,4,1), intArrayOf(9,4,1), intArrayOf(10,4,2), intArrayOf(4,3,5), intArrayOf(5,3,5), intArrayOf(7,3,5), intArrayOf(8,3,5), intArrayOf(4,7,4), intArrayOf(5,7,4), intArrayOf(7,7,4), intArrayOf(8,7,4))
         )
-        val pattern = patterns[(level - 1) % patterns.size]
-        pattern.forEachIndexed { index, cell ->
-            val x = cell[0]
-            val y = cell[1]
-            map[y][x] = if ((index + level) % 4 == 0) 2 else 1
+        layouts[(level - 1).coerceIn(0, layouts.lastIndex)].forEach { cell ->
+            map[cell[1]][cell[0]] = cell[2]
         }
-        // Keep the player lane and base approach open.
+
+        // Keep spawn lanes and the base approach open on every map.
+        for (y in 1..2) {
+            map[y][2] = 0
+            map[y][6] = 0
+            map[y][10] = 0
+        }
         for (y in 9..11) map[y][6] = 0
         map[12][6] = 3
         map[11][5] = 1
@@ -383,7 +391,7 @@ class TankGameView(context: Context) : View(context) {
                 iterator.remove()
                 continue
             }
-            if (tileCode == 2) {
+            if (tileCode == 2 || tileCode == 4) {
                 addExplosion(bullet.x, bullet.y, large = false)
                 playTone(ToneGenerator.TONE_PROP_NACK, 45)
                 iterator.remove()
@@ -439,7 +447,7 @@ class TankGameView(context: Context) : View(context) {
 
     private fun canTankEnter(x: Int, y: Int, moving: Tank): Boolean {
         if (x !in 1 until gridSize - 1 || y !in 1 until gridSize - 1) return false
-        if (map[y][x] != 0) return false
+        if (map[y][x] != 0 && map[y][x] != 5) return false
         if (moving !== player && player.alive && player.x == x && player.y == y) return false
         val second = player2
         if (moving !== second && second != null && second.alive && second.x == x && second.y == y) return false
@@ -583,6 +591,22 @@ class TankGameView(context: Context) : View(context) {
                         canvas.drawRect(left + 3f, top + 3f, left + tile - 3f, top + tile - 3f, paint)
                         paint.color = Color.BLACK
                         canvas.drawText("★", left + tile / 2f, top + 21f, paint)
+                    }
+                    4 -> {
+                        paint.color = Color.rgb(35, 105, 165)
+                        canvas.drawRect(left + 1f, top + 1f, left + tile - 1f, top + tile - 1f, paint)
+                        paint.color = Color.rgb(80, 165, 205)
+                        paint.strokeWidth = 2f
+                        canvas.drawLine(left + 4f, top + 9f, left + 13f, top + 9f, paint)
+                        canvas.drawLine(left + 16f, top + 19f, left + 26f, top + 19f, paint)
+                    }
+                    5 -> {
+                        paint.color = Color.rgb(30, 75, 38)
+                        canvas.drawRect(left + 1f, top + 1f, left + tile - 1f, top + tile - 1f, paint)
+                        paint.color = Color.rgb(65, 125, 52)
+                        canvas.drawCircle(left + 9f, top + 12f, 7f, paint)
+                        canvas.drawCircle(left + 20f, top + 10f, 8f, paint)
+                        canvas.drawCircle(left + 15f, top + 22f, 7f, paint)
                     }
                 }
             }
