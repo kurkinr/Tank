@@ -18,11 +18,11 @@ Android tank game inspired by classic 8-bit tank games.
 
 ## Known limitations
 
-- Controls are tap-to-move, not continuous joysticks or press-and-hold movement.
+- Controls use on-screen direction buttons; holding a direction repeats movement and holding fire repeats shots.
 - Co-op is local on one touchscreen; external gamepads and network multiplayer are not supported.
 - The six level choices currently reuse three procedural obstacle layouts.
-- No sound, saved high scores, persistent progress, power-ups or advanced enemy behavior yet.
-- The prototype has not been built as an APK or tested on a physical Android device.
+- Best score and highest reached wave are saved locally with Android SharedPreferences. No sound, power-ups or advanced enemy behavior yet.
+- APK builds run through GitHub Actions. Physical-device testing is performed manually and should be reported separately.
 
 ## Build configuration
 
