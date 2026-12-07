@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.min
@@ -48,6 +50,8 @@ class TankGameView(context: Context) : View(context) {
     private var bestScore = preferences.getInt("best_score", 0)
     private var bestWave = preferences.getInt("best_wave", 1)
     private var resultSaved = false
+    private var soundEnabled = preferences.getBoolean("sound_enabled", true)
+    private var toneGenerator: ToneGenerator? = null
     private var player1Lives = 3
     private var player2Lives = 3
     private var player2: Tank? = null
@@ -135,6 +139,11 @@ class TankGameView(context: Context) : View(context) {
             mode = GameMode.SOLO
             screen = Screen.LEVELS
         }
+        addButton(canvas, if (soundEnabled) "SOUND: ON" else "SOUND: OFF", 350f, 380f, 260f, 48f) {
+            soundEnabled = !soundEnabled
+            preferences.edit().putBoolean("sound_enabled", soundEnabled).apply()
+            if (!soundEnabled) toneGenerator?.stopTone()
+        }
         drawTank(canvas, 205f, 300f, Direction.UP, Color.rgb(92, 170, 72))
         drawTank(canvas, 755f, 300f, Direction.DOWN, Color.rgb(180, 145, 70))
     }
@@ -180,6 +189,7 @@ class TankGameView(context: Context) : View(context) {
         buildMap(selectedLevel)
         player = Tank(6, 11, Direction.UP, player = true)
         spawnWave()
+        playTone(ToneGenerator.TONE_PROP_ACK, 120)
         lastEnemyMove = System.currentTimeMillis()
         lastBulletMove = lastEnemyMove
         lastShot = 0L
@@ -275,6 +285,24 @@ class TankGameView(context: Context) : View(context) {
         }
     }
 
+    private fun playTone(tone: Int, durationMs: Int = 90) {
+        if (!soundEnabled) return
+        try {
+            val generator = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 45).also {
+                toneGenerator = it
+            }
+            generator.startTone(tone, durationMs)
+        } catch (_: RuntimeException) {
+            // Audio is optional: gameplay must continue if the device cannot play tones.
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        toneGenerator?.release()
+        toneGenerator = null
+        super.onDetachedFromWindow()
+    }
+
     private fun moveEnemies() {
         val directions = Direction.values()
         enemies.filter { it.alive }.forEach { enemy ->
@@ -311,24 +339,30 @@ class TankGameView(context: Context) : View(context) {
             }
             val tileCode = map[bullet.y][bullet.x]
             if (tileCode == 1) {
+                playTone(ToneGenerator.TONE_PROP_BEEP, 55)
                 map[bullet.y][bullet.x] = 0
                 if (bullet.fromPlayer) score += 10
                 iterator.remove()
                 continue
             }
             if (tileCode == 2) {
+                playTone(ToneGenerator.TONE_PROP_NACK, 45)
                 iterator.remove()
                 continue
             }
             if (tileCode == 3) {
                 iterator.remove()
-                if (!bullet.fromPlayer) gameOver = true
+                if (!bullet.fromPlayer) {
+                    gameOver = true
+                    playTone(ToneGenerator.TONE_PROP_NACK, 320)
+                }
                 continue
             }
             if (bullet.fromPlayer) {
                 val hit = enemies.firstOrNull { it.alive && it.x == bullet.x && it.y == bullet.y }
                 if (hit != null) {
                     hit.alive = false
+                    playTone(ToneGenerator.TONE_PROP_ACK, 110)
                     score += 100
                     iterator.remove()
                 }
@@ -337,6 +371,7 @@ class TankGameView(context: Context) : View(context) {
                     it.alive && it.x == bullet.x && it.y == bullet.y
                 }
                 if (hitPlayer != null) {
+                    playTone(ToneGenerator.TONE_PROP_NACK, 150)
                     hitPlayer.alive = false
                     iterator.remove()
                 }
@@ -351,6 +386,7 @@ class TankGameView(context: Context) : View(context) {
             if (tank === player) lastShot = now else lastShot2 = now
         }
         bullets += Bullet(tank.x, tank.y, tank.direction, fromPlayer)
+        playTone(if (fromPlayer) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP, 65)
     }
 
     private fun canTankEnter(x: Int, y: Int, moving: Tank): Boolean {
