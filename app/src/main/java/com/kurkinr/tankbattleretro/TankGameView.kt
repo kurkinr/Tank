@@ -11,8 +11,8 @@ import kotlin.math.min
 import kotlin.random.Random
 
 /**
- * Canvas-based first gameplay prototype.
- * Controls are tap-based; full continuous joystick and co-op input are later tasks.
+ * Canvas-based gameplay prototype with independent local co-op touch controls.
+ * Hold a direction to keep moving and hold fire to shoot repeatedly.
  */
 class TankGameView(context: Context) : View(context) {
     private enum class Screen { MENU, MODE, LEVELS, GAME }
