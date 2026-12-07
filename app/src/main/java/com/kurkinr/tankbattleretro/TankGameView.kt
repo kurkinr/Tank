@@ -42,6 +42,14 @@ class TankGameView(context: Context) : View(context) {
         val firing: Boolean = false
     )
 
+    private data class Explosion(
+        val x: Int,
+        val y: Int,
+        val startedAt: Long,
+        val durationMs: Long = 420L,
+        val large: Boolean = true
+    )
+
     private var screen = Screen.MENU
     private var mode = GameMode.SOLO
     private var selectedLevel = 1
@@ -75,6 +83,7 @@ class TankGameView(context: Context) : View(context) {
     private val boardY = 80f
     private val map = Array(gridSize) { IntArray(gridSize) }
     private val bullets = mutableListOf<Bullet>()
+    private val explosions = mutableListOf<Explosion>()
     private val enemies = mutableListOf<Tank>()
     private lateinit var player: Tank
     private var lastEnemyMove = 0L
@@ -185,6 +194,7 @@ class TankGameView(context: Context) : View(context) {
         wave = 1
         gameOver = false
         bullets.clear()
+        explosions.clear()
         enemies.clear()
         buildMap(selectedLevel)
         player = Tank(6, 11, Direction.UP, player = true)
@@ -243,6 +253,7 @@ class TankGameView(context: Context) : View(context) {
     private fun updateGame() {
         if (gameOver || !::player.isInitialized) return
         val now = System.currentTimeMillis()
+        explosions.removeAll { now - it.startedAt >= it.durationMs }
         processHeldControls(now)
         if (now - lastBulletMove >= 180L) {
             moveBullets()
@@ -283,6 +294,10 @@ class TankGameView(context: Context) : View(context) {
                 .putInt("best_wave", bestWave)
                 .apply()
         }
+    }
+
+    private fun addExplosion(x: Int, y: Int, large: Boolean = true) {
+        explosions += Explosion(x, y, System.currentTimeMillis(), if (large) 460L else 260L, large)
     }
 
     private fun playTone(tone: Int, durationMs: Int = 90) {
@@ -339,6 +354,7 @@ class TankGameView(context: Context) : View(context) {
             }
             val tileCode = map[bullet.y][bullet.x]
             if (tileCode == 1) {
+                addExplosion(bullet.x, bullet.y, large = false)
                 playTone(ToneGenerator.TONE_PROP_BEEP, 55)
                 map[bullet.y][bullet.x] = 0
                 if (bullet.fromPlayer) score += 10
@@ -346,6 +362,7 @@ class TankGameView(context: Context) : View(context) {
                 continue
             }
             if (tileCode == 2) {
+                addExplosion(bullet.x, bullet.y, large = false)
                 playTone(ToneGenerator.TONE_PROP_NACK, 45)
                 iterator.remove()
                 continue
@@ -353,6 +370,7 @@ class TankGameView(context: Context) : View(context) {
             if (tileCode == 3) {
                 iterator.remove()
                 if (!bullet.fromPlayer) {
+                    addExplosion(bullet.x, bullet.y, large = true)
                     gameOver = true
                     playTone(ToneGenerator.TONE_PROP_NACK, 320)
                 }
@@ -361,6 +379,7 @@ class TankGameView(context: Context) : View(context) {
             if (bullet.fromPlayer) {
                 val hit = enemies.firstOrNull { it.alive && it.x == bullet.x && it.y == bullet.y }
                 if (hit != null) {
+                    addExplosion(hit.x, hit.y, large = true)
                     hit.alive = false
                     playTone(ToneGenerator.TONE_PROP_ACK, 110)
                     score += 100
@@ -371,6 +390,7 @@ class TankGameView(context: Context) : View(context) {
                     it.alive && it.x == bullet.x && it.y == bullet.y
                 }
                 if (hitPlayer != null) {
+                    addExplosion(hitPlayer.x, hitPlayer.y, large = true)
                     playTone(ToneGenerator.TONE_PROP_NACK, 150)
                     hitPlayer.alive = false
                     iterator.remove()
@@ -464,6 +484,7 @@ class TankGameView(context: Context) : View(context) {
             val cy = boardY + bullet.y * tile + tile / 2f
             canvas.drawCircle(cx, cy, 4f, paint)
         }
+        drawExplosions(canvas, System.currentTimeMillis())
         drawControls(canvas)
         addButton(canvas, "MENU", 20f, 20f, 100f, 42f) { screen = Screen.MENU }
         if (gameOver) {
@@ -473,6 +494,37 @@ class TankGameView(context: Context) : View(context) {
             addButton(canvas, "TRY AGAIN", 350f, 260f, 260f, 56f) { startGame() }
             addButton(canvas, "MAIN MENU", 350f, 330f, 260f, 50f) { screen = Screen.MENU }
         }
+    }
+
+    private fun drawExplosions(canvas: Canvas, now: Long) {
+        explosions.forEach { explosion ->
+            val progress = ((now - explosion.startedAt).toFloat() / explosion.durationMs).coerceIn(0f, 1f)
+            val cx = boardX + explosion.x * tile + tile / 2f
+            val cy = boardY + explosion.y * tile + tile / 2f
+            val maxRadius = if (explosion.large) 19f else 10f
+            val radius = maxRadius * (0.35f + progress * 0.65f)
+            val alpha = ((1f - progress) * 235f).toInt().coerceIn(0, 235)
+
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(alpha, 255, 120, 25)
+            canvas.drawCircle(cx, cy, radius, paint)
+            paint.color = Color.argb(alpha, 255, 220, 95)
+            canvas.drawCircle(cx, cy, radius * 0.52f, paint)
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = if (explosion.large) 2.5f else 1.5f
+            paint.color = Color.argb(alpha, 255, 235, 150)
+            canvas.drawCircle(cx, cy, radius * 1.18f, paint)
+            paint.style = Paint.Style.FILL
+            val particleOffset = radius * 1.35f
+            val particleRadius = if (explosion.large) 2.5f else 1.5f
+            paint.color = Color.argb(alpha, 255, 170, 55)
+            canvas.drawCircle(cx - particleOffset, cy, particleRadius, paint)
+            canvas.drawCircle(cx + particleOffset, cy, particleRadius, paint)
+            canvas.drawCircle(cx, cy - particleOffset, particleRadius, paint)
+            canvas.drawCircle(cx, cy + particleOffset, particleRadius, paint)
+        }
+        paint.style = Paint.Style.FILL
     }
 
     private fun drawBoard(canvas: Canvas) {
