@@ -261,7 +261,7 @@ class TankGameView(context: Context) : View(context) {
             val tileCode = map[bullet.y][bullet.x]
             if (tileCode == 1) {
                 map[bullet.y][bullet.x] = 0
-                if (!bullet.fromPlayer) score += 0
+                if (bullet.fromPlayer) score += 10
                 iterator.remove()
                 continue
             }
@@ -293,7 +293,7 @@ class TankGameView(context: Context) : View(context) {
         if (fromPlayer && now - lastShot < 350L) return
         if (fromPlayer) lastShot = now
         val (dx, dy) = delta(tank.direction)
-        bullets += Bullet(tank.x + dx, tank.y + dy, tank.direction, fromPlayer)
+        bullets += Bullet(tank.x, tank.y, tank.direction, fromPlayer)
     }
 
     private fun canTankEnter(x: Int, y: Int, moving: Tank): Boolean {
